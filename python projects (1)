@@ -1,0 +1,283 @@
+import ast
+import math
+import re
+from datetime import datetime
+from typing import List, Tuple
+
+
+# Palette ranghaye ANSI baraye zibayi-e mohit-e terminal va khanayi-e bishtar
+class Style:
+    RESET = "\033[0m"
+    BOLD = "\033[1m"
+    DIM = "\033[2m"
+    CYAN = "\033[96m"
+    GREEN = "\033[92m"
+    YELLOW = "\033[93m"
+    RED = "\033[91m"
+    MAGENTA = "\033[95m"
+    BLUE = "\033[94m"
+
+
+def factorial_op(n: float) -> float:
+    """Mohasebe-ye factorial faghat baraye a'dad-e sahih-e gheyr-e manfi ba e'tebarsanji-e daghigh."""
+    if n < 0 or not n.is_integer():
+        raise ValueError("Factorial faghat baraye a'dad-e sahih-e gheyr-e manfi ta'rif mishavad.")
+    val = int(n)
+    if val > 170:
+        # Jelogiri az sarriz-e a'shari-e float dar Python
+        raise OverflowError("Adad baraye namayesh-e standard-e a'shari besyar bozorg ast.")
+    return float(math.factorial(val))
+
+
+def cbrt_op(x: float) -> float:
+    """Mohasebe-ye rishe-ye sevom (poshtibani az a'dad-e manfi bar khalaf-e rishe-ye dovvom)."""
+    return math.copysign(abs(x) ** (1.0 / 3.0), x)
+
+
+def reciprocal_op(x: float) -> float:
+    """Mohasebe-ye ma'kus-e adad (1/x) ba barresi-e taghsim bar sefr."""
+    if x == 0:
+        raise ZeroDivisionError("Ma'kus-e adad-e sefr ta'rif nashode ast.")
+    return 1.0 / x
+
+
+def sin_deg(deg: float) -> float:
+    """Mohasebe-ye sin bar hasb-e daraje ba paksazi-e khataye momayyez-e shenavar dar zaviyehaye khas."""
+    rad = math.radians(deg % 360)
+    val = math.sin(rad)
+    return 0.0 if abs(val) < 1e-12 else val
+
+
+def cos_deg(deg: float) -> float:
+    """Mohasebe-ye cos bar hasb-e daraje ba paksazi-e khataye momayyez-e shenavar (masalan cos(90) = 0)."""
+    rad = math.radians(deg % 360)
+    val = math.cos(rad)
+    return 0.0 if abs(val) < 1e-12 else val
+
+
+def tan_deg(deg: float) -> float:
+    """Mohasebe-ye tan bar hasb-e daraje va tashkhis-e mojanabha (manand 90 va 270 daraje)."""
+    mod_deg = deg % 180
+    if abs(mod_deg - 90.0) < 1e-12:
+        raise ValueError(f"Tan dar zaviyeye {deg} daraje ta'rif nashode ast (mojaneb-e amudi).")
+    rad = math.radians(deg % 360)
+    val = math.tan(rad)
+    return 0.0 if abs(val) < 1e-12 else val
+
+
+class SafeMathEvaluator:
+    """
+    Arzyab-e amn-e ebarathaye riyazi:
+    Ebarat-e vorudi ra be tokenhaye mojaz tabdil karde va faghat tavabe va amalgarhay-e whitelist-shode ra ejra mikonad.
+    """
+
+    FUNCTIONS = {
+        "sqrt": lambda x: math.sqrt(x) if x >= 0 else (_ for _ in ()).throw(ValueError("Rishe-ye dovvom-e adad-e manfi haghighi nist.")),
+        "cbrt": cbrt_op,
+        "abs": abs,
+        "fact": factorial_op,
+        "inv": reciprocal_op,
+        "sin": sin_deg,
+        "cos": cos_deg,
+        "tan": tan_deg,
+    }
+
+    BINARY_OPS = {
+        "+": lambda a, b: a + b,
+        "-": lambda a, b: a - b,
+        "*": lambda a, b: a * b,
+        "/": lambda a, b: (_ for _ in ()).throw(ZeroDivisionError("Taghsim bar sefr mojaz nist.")) if b == 0 else a / b,
+        "**": lambda a, b: a ** b,
+        "%": lambda a, b: (_ for _ in ()).throw(ZeroDivisionError("Baghimande-ye taghsim bar sefr mojaz nist.")) if b == 0 else a % b,
+    }
+
+    UNARY_OPS = {
+        "+": lambda a: +a,
+        "-": lambda a: -a,
+    }
+
+    def preprocess(self, expr: str) -> str:
+        """Normal-sazi-e namadhaye karbarpasand (mesl-e ^ va %) pish az arzyabi."""
+        cleaned = expr.strip()
+        if not cleaned:
+            raise ValueError("Ebarat khali ast.")
+
+        # Tabdil-e ^ be amalgar-e tavan-e Python **
+        cleaned = cleaned.replace("^", "**")
+
+        # Tabdil-e ebarat-e darsad mesl-e "20%" be "(20/100)"
+        cleaned = re.sub(r'(\d+(?:\.\d+)?|\))%', r'(\1/100)', cleaned)
+
+        # Poshtibani az zarb-e zemni ghabl az parantez ya tabe' mesl-e 2(3+4) ya 2sin(30)
+        cleaned = re.sub(r'(\d|\))\s*(\()', r'\1*\2', cleaned)
+        cleaned = re.sub(r'(\d|\))\s*([a-zA-Z_]+)', r'\1*\2', cleaned)
+
+        return cleaned
+
+    def evaluate(self, raw_expr: str) -> float:
+        """Tajziye-ye derakht-e nahvi (AST) va arzyabi-e control-shode-ye ebarat."""
+        expr = self.preprocess(raw_expr)
+
+        if not re.fullmatch(r"[0-9+\-*/().%\s_a-zA-Z]+", expr):
+            raise ValueError("Character-e gheyr-e mojaz dar ebarat-e riyazi vojud darad.")
+
+        try:
+            tree = ast.parse(expr, mode="eval")
+        except SyntaxError:
+            raise ValueError("Sakhtar-e ebarat-e riyazi ya parantezgozari na-mo'tabar ast.")
+
+        return self._eval_node(tree.body)
+
+    def _eval_node(self, node) -> float:
+        """Peymayesh-e bazgashti-e nodehaye AST va ejraye faghat nodehaye mojaz."""
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return float(node.value)
+
+        if isinstance(node, ast.UnaryOp):
+            operand = self._eval_node(node.operand)
+            if isinstance(node.op, ast.UAdd):
+                return self.UNARY_OPS["+"](operand)
+            if isinstance(node.op, ast.USub):
+                return self.UNARY_OPS["-"](operand)
+            raise ValueError("Amalgar-e yekani poshtibani nemishavad.")
+
+        if isinstance(node, ast.BinOp):
+            left = self._eval_node(node.left)
+            right = self._eval_node(node.right)
+
+            if isinstance(node.op, ast.Add):
+                res = self.BINARY_OPS["+"](left, right)
+            elif isinstance(node.op, ast.Sub):
+                res = self.BINARY_OPS["-"](left, right)
+            elif isinstance(node.op, ast.Mult):
+                res = self.BINARY_OPS["*"](left, right)
+            elif isinstance(node.op, ast.Div):
+                res = self.BINARY_OPS["/"](left, right)
+            elif isinstance(node.op, ast.Pow):
+                res = self.BINARY_OPS["**"](left, right)
+            elif isinstance(node.op, ast.Mod):
+                res = self.BINARY_OPS["%"](left, right)
+            else:
+                raise ValueError("Amalgar-e dodoyi poshtibani nemishavad.")
+
+            if math.isnan(res) or math.isinf(res):
+                raise OverflowError("Natije-ye mohasebe kharej az baze-ye mojaz-e adadi ast.")
+            return float(res)
+
+        if isinstance(node, ast.Call):
+            if not isinstance(node.func, ast.Name):
+                raise ValueError("Faghat farakhani-e mostaghim-e tavabe mojaz ast.")
+            func_name = node.func.id
+            if func_name not in self.FUNCTIONS:
+                raise ValueError(f"Tabe'-e '{func_name}' nashenakhte ast. Baraye didan-e tavabe 'help' ra bezanid.")
+            if len(node.args) != 1 or node.keywords:
+                raise ValueError(f"Tabe'-e '{func_name}' daghighan yek argument-e adadi mipazirad.")
+
+            arg_val = self._eval_node(node.args[0])
+            res = self.FUNCTIONS[func_name](arg_val)
+            if math.isnan(res) or math.isinf(res):
+                raise OverflowError("Khoruji-e tabe' kharej az mahdude-ye adadi ast.")
+            return float(res)
+
+        raise ValueError("Ebarat ya sakhtar-e varedshode dar mashin-hesab poshtibani nemishavad.")
+
+
+class EngineeringCLI:
+    """Modiriyat-e rabet-e karbari-e khat-e farman (CLI), tarikhche va bakhsh-e rahnama."""
+
+    def __init__(self) -> None:
+        self.evaluator = SafeMathEvaluator()
+        self.history: List[Tuple[str, str, str]] = []  # (zaman, ebarat, natije)
+
+    @staticmethod
+    def format_number(value: float) -> str:
+        """Namayesh-e tamiz-e a'dad-e sahih bedun-e .0 ezafi va gard kardan-e a'shar-e besyar riz."""
+        if abs(value) < 1e-12:
+            value = 0.0
+        if value.is_integer() and abs(value) < 1e15:
+            return str(int(value))
+        return f"{value:.8g}"
+
+    def print_banner(self) -> None:
+        print(f"\n{Style.CYAN}{Style.BOLD}╔══════════════════════════════════════════════════════════════╗")
+        print(f"║        MASHIN-HESAB-E MOHANDESI-E TERMINALI (ENG-CALC CLI)   ║")
+        print(f"║  Ebarat benevisid | 'help' rahnama | 'history' tarikhche     ║")
+        print(f"╚══════════════════════════════════════════════════════════════╝{Style.RESET}\n")
+
+    def print_help(self) -> None:
+        print(f"\n{Style.YELLOW}{Style.BOLD}═══ Rahnama-ye Kamel-e Amaliyat va Dasturat ═══{Style.RESET}")
+        guides = [
+            ("Jam' (+)", "12 + 8.5", "Jam'-e do ya chand adad"),
+            ("Tafrigh (-)", "25 - 9 - 3", "Tafrigh-e a'dad va a'dad-e manfi mesl-e -4 + 10"),
+            ("Zarb (*)", "6 * 7 ya 2(3+4)", "Zarb-e a'dad (zarb-e ghabl az parantez khodkar mohasebe mishavad)"),
+            ("Taghsim (/)", "100 / 4", "Taghsim ba control-e khataye taghsim bar sefr"),
+            ("Tavan (^ ya **)", "2 ^ 5 ya 2 ** 5", "Mohasebe-ye tavan-e adad"),
+            ("Rishe 2 (sqrt)", "sqrt(81)", "Rishe-ye dovvom-e a'dad-e gheyr-e manfi"),
+            ("Rishe 3 (cbrt)", "cbrt(-27)", "Rishe-ye sevom-e a'dad-e mosbat va manfi"),
+            ("Darsad (%)", "50% ya 200 * 15%", "Tabdil-e darsad be mo'adel-e a'shari (50% = 0.5)"),
+            ("Baghimande (%)", "17 % 5", "Baghimande-ye taghsim-e sahih/a'shari"),
+            ("Ghadremotlagh (abs)", "abs(-42.5)", "Fasele-ye adad ta sefr"),
+            ("Factorial (fact)", "fact(5)", "Factorial-e adad-e sahih-e gheyr-e manfi (5! = 120)"),
+            ("Ma'kus (inv)", "inv(4)", "Mohasebe-ye 1/x (masalan inv(4) = 0.25)"),
+            ("Parantez va tarkibi", "(10 + sin(30)) * sqrt(16)", "Re'ayat-e olaviyat-e parantez, tavabe, tavan va zarb/taghsim"),
+            ("Mosallasat (Daraje)", "sin(30), cos(60), tan(45)", "Vorudi-e zaviye bar hasb-e daraje (Degree)"),
+        ]
+        for title, sample, desc in guides:
+            print(f"  {Style.GREEN}• {title:<24}{Style.RESET} | Mesal: {Style.CYAN}{sample:<28}{Style.RESET} | {desc}")
+
+        print(f"\n{Style.MAGENTA}{Style.BOLD}Dasturat-e Systemi:{Style.RESET}")
+        print(f"  {Style.BOLD}help{Style.RESET}          : Namayesh-e in rahnama")
+        print(f"  {Style.BOLD}history{Style.RESET}       : Namayesh-e tarikhche-ye mohasebat-e anjamshode")
+        print(f"  {Style.BOLD}clear-history{Style.RESET} : Pak kardan-e tarikhche")
+        print(f"  {Style.BOLD}exit / quit{Style.RESET}   : Khoruj az barname\n")
+
+    def print_history(self) -> None:
+        if not self.history:
+            print(f"\n{Style.DIM}Tarikhcheyi hanuz sabt nashode ast.{Style.RESET}\n")
+            return
+
+        print(f"\n{Style.BLUE}{Style.BOLD}═══ Tarikhche-ye Mohasebat ═══{Style.RESET}")
+        for idx, (timestamp, expr, result) in enumerate(self.history, start=1):
+            print(f"  {Style.DIM}[{idx}] ({timestamp}){Style.RESET} {Style.YELLOW}{expr}{Style.RESET} = {Style.GREEN}{Style.BOLD}{result}{Style.RESET}")
+        print()
+
+    def run(self) -> None:
+        self.print_banner()
+        while True:
+            try:
+                user_input = input(f"{Style.BOLD}{Style.CYAN}calc > {Style.RESET}").strip()
+            except (KeyboardInterrupt, EOFError):
+                print(f"\n{Style.YELLOW}Khoruj az barname. Movaffagh bashid!{Style.RESET}")
+                break
+
+            if not user_input:
+                continue
+
+            cmd = user_input.lower()
+            if cmd in ("exit", "quit"):
+                print(f"{Style.YELLOW}Khoruj az mashin-hesab. Khaste nabashid!{Style.RESET}")
+                break
+            if cmd == "help":
+                self.print_help()
+                continue
+            if cmd == "history":
+                self.print_history()
+                continue
+            if cmd == "clear-history":
+                self.history.clear()
+                print(f"{Style.GREEN}Tarikhche-ye mohasebat pak shod.{Style.RESET}\n")
+                continue
+
+            try:
+                raw_result = self.evaluator.evaluate(user_input)
+                formatted_result = self.format_number(raw_result)
+                timestamp = datetime.now().strftime("%H:%M:%S")
+                self.history.append((timestamp, user_input, formatted_result))
+                print(f"{Style.GREEN}{Style.BOLD}  = {formatted_result}{Style.RESET}\n")
+            except (ValueError, ZeroDivisionError, OverflowError) as err:
+                print(f"{Style.RED}  ✖ Khata: {err}{Style.RESET}\n")
+
+
+if __name__ == "__main__":
+    app = EngineeringCLI()
+    app.run()
