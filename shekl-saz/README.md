@@ -43,8 +43,8 @@
 <div dir="ltr">
 
 ```bash
-git clone https://github.com/<USERNAME>/shekl-saz.git
-cd shekl-saz
+git clone https://github.com/IM4N-RTX/Python-project-.git
+cd Python-project-/shekl-saz
 python main.py
 ```
 
